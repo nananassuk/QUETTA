@@ -85,6 +85,11 @@ body{font-family:'Noto Sans KR',sans-serif;background:var(--bg);color:var(--text
 .cell-label.lbl-off{background:#ffdddd;color:#cc0000;}
 .cell-label.lbl-duty{background:#dde5ff;color:#2244aa;}
 .cell-label.lbl-hwork{background:#fff0cc;color:#996600;}
+.cell-label.lbl-warn{background:#fff3cd;color:#b45309;border:1px solid #f0c36d;}
+.wk-warn{margin:0 0 8px;padding:8px 12px;background:#fff8e1;border-left:3px solid #f9a825;color:#7a4b00;font-size:12px;font-weight:600;border-radius:4px;}
+.wk-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:7px 4px;border-bottom:1px solid var(--border-lt);}
+.wk-date{width:64px;font-weight:700;font-size:13px;}
+.wk-status{font-size:11px;min-width:92px;}
 .cell-hd-note{font-size:9px;color:var(--text3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:60px;}
 
 /* 셀 바디 */
@@ -379,6 +384,35 @@ window.onerror = function(msg, src, line){
   </div>
 </div>
 
+<!-- 주말 근무 일괄 입력 모달 -->
+<div class="mo hidden" id="weekendModal">
+  <div class="mbox" style="max-width:780px;">
+    <div class="mhd"><span>🗓️ 주말(토요일) 근무 일괄 입력</span><button class="mc-btn" onclick="closeWeekendModal()">✕</button></div>
+    <div class="mbody">
+      <div class="alert alert-info" style="font-size:12px;margin-bottom:8px;">
+        날짜별로 근무자를 고르세요. 근무자가 없으면 <strong>사유</strong>를 적어 주세요(예: 설날 연휴). 근무자도 사유도 비어 있으면 <strong>미입력</strong>으로 남습니다.
+      </div>
+      <div style="display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+        <div><div style="font-size:11px;color:var(--text3);margin-bottom:2px;">시작일</div><input type="date" class="fi" id="wkFrom" style="max-width:150px;"></div>
+        <div><div style="font-size:11px;color:var(--text3);margin-bottom:2px;">종료일</div><input type="date" class="fi" id="wkTo" style="max-width:150px;"></div>
+        <button class="btn btn-ghost btn-sm" onclick="wkReload()">조회</button>
+      </div>
+      <details style="margin-bottom:8px;">
+        <summary style="cursor:pointer;font-size:12px;font-weight:600;color:var(--primary);">텍스트로 한 번에 채우기</summary>
+        <div style="font-size:11px;color:var(--text3);margin:6px 0 4px;">한 줄에 하나씩: <code>1/2 김지용, 윤진희</code> 형식. 표를 그대로 붙여넣어도 돼요. 채운 뒤 확인하고 저장을 눌러주세요.</div>
+        <textarea id="wkPaste" class="fi" rows="5" style="width:100%;font-size:12px;" placeholder="1/2 김지용, 윤진희&#10;1/9 유동현, 김서후"></textarea>
+        <button class="btn btn-ghost btn-sm mt8" onclick="wkApplyPaste()">표에 채우기</button>
+        <div id="wkPasteMsg" style="font-size:12px;margin-top:4px;"></div>
+      </details>
+      <div id="wkRows"></div>
+    </div>
+    <div class="mfooter">
+      <button class="btn btn-ghost" onclick="closeWeekendModal()">닫기</button>
+      <button class="btn btn-primary" onclick="saveWeekend()">저장</button>
+    </div>
+  </div>
+</div>
+
 <!-- 근무시간대 모달 -->
 <div class="mo hidden" id="shiftModal">
   <div class="mbox sm">
@@ -438,6 +472,7 @@ window.onerror = function(msg, src, line){
 <!-- 근무표 탭 -->
 <div class="tab-content active" id="tab-schedule">
   <div class="schedule-wrap">
+    <div id="weekendWarn" class="wk-warn hidden"></div>
     <div class="legend">
       <div class="leg-item"><div class="leg-dot" style="background:#e8f0eb;border:1px solid #b0cbb8;"></div>평일 근무</div>
       <div class="leg-item"><div class="leg-dot" style="background:var(--leave-연차)"></div>연차/공가</div>
@@ -531,7 +566,7 @@ window.onerror = function(msg, src, line){
     <div class="page-title">🗓️ 휴일 설정</div>
     <div class="alert alert-info">날짜를 클릭하여 휴일 근무를 설정하세요.<br>
     <strong>일요일</strong>: 기본 휴무 — 클릭해서 근무있음 설정 가능<br>
-    <strong>토요일</strong>: 기본 로테이션 2명 근무 — 클릭해서 변경 가능<br>
+    <strong>토요일</strong>: 자동배치 종료일 이전은 로테이션 2명, 이후는 아래 <strong>주말 근무 일괄 입력</strong>으로 직접 입력<br>
     <span style="color:#c62828;">⚠ 설정 없이 저장하면 DB에 기록이 남습니다. 초기화 버튼으로 삭제하세요.</span>
   </div>
     <div class="card">
@@ -546,6 +581,21 @@ window.onerror = function(msg, src, line){
         <div style="font-size:11px;color:var(--sat-hd);font-weight:600;">토</div>
       </div>
       <div class="hcal" id="holidayCalendar"></div>
+    </div>
+    <div class="card hidden" id="weekendCard">
+      <div class="card-title">🗓️ 주말(토요일) 근무 직접 입력</div>
+      <div class="alert alert-info mb8" style="font-size:12px;">
+        자동배치 종료일부터는 토요일 근무자를 직접 입력합니다.<br>
+        입력이 없는 토요일은 근무표에 <strong style="color:#b45309;">⚠ 미입력</strong>으로 표시돼요. 근무자가 없는 날은 <strong>사유</strong>를 적어 두면 미입력에서 빠집니다.
+      </div>
+      <button class="btn btn-primary" onclick="openWeekendModal()">주말 근무 일괄 입력</button>
+      <div style="height:1px;background:var(--border);margin:12px 0;"></div>
+      <div style="display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap;">
+        <div><div style="font-size:11px;color:var(--text3);margin-bottom:2px;">자동배치 종료일 (이 날짜부터 직접 입력)</div>
+          <input type="date" class="fi" id="wkFromInput" style="max-width:170px;"></div>
+        <button class="btn btn-ghost btn-sm" onclick="saveWeekendFrom()">종료일 저장</button>
+      </div>
+      <div style="font-size:11px;color:var(--text3);margin-top:4px;">비워서 저장하면 모든 토요일이 다시 자동배치로 돌아갑니다.</div>
     </div>
     <div class="card">
       <div class="card-title">🔄 휴일 근무 로테이션</div>
@@ -682,6 +732,7 @@ const S = {
   overrides: [], leaves: [], holidays: [], notes: {},
   rotation: { order:[], startDate:'2025-05-01', startIndex:0 },
   visibleMonths: [], // ["2026-05","2026-06"] 형식
+  weekendManualFrom: '2027-01-01', // 이 날짜부터 토요일 자동배치 끔(직접 입력). ''이면 계속 자동
   _staffId:null, _assignStaffId:null, _assignId:null,
   _leaveId:null, _shiftId:null, _deptId:null,
   _ovDate:null, _ovStaffId:null, _holidayDate:null,
@@ -726,6 +777,11 @@ function getHoliday(ds){return S.holidays.find(h=>h.date===ds)||null;}
 // ═══════════════════════════════════════════════════════
 //  ROTATION
 // ═══════════════════════════════════════════════════════
+// 자동배치 종료일 이후의 토요일인지 (직접 입력 대상)
+function isManualSat(ds){
+  if(!S.weekendManualFrom||ds<S.weekendManualFrom) return false;
+  return parseD(ds).getDay()===6;
+}
 function allRotDates(from,to){
   const res=[]; if(!from||!to) return res;
   const cur=parseD(from),end=parseD(to);
@@ -733,7 +789,7 @@ function allRotDates(from,to){
     const ds=fmtDate(cur); const dow=cur.getDay(); const h=getHoliday(ds);
     // 토요일: 기본 로테이션 (휴무 설정이거나 직접선택이면 제외)
     if(dow===6){
-      if(!h) res.push(ds); // 설정 없으면 기본 로테이션
+      if(!h){ if(!isManualSat(ds)) res.push(ds); } // 설정 없으면 기본 로테이션 (종료일 이후는 직접 입력)
       else if(h.type!=='휴무'&&h.useRotation!==false) res.push(ds); // 근무있음+로테이션
       // h.type==='휴무' 또는 h.useRotation===false이면 로테이션 제외
     }
@@ -798,7 +854,7 @@ function computeDay(date){
       }
     }
   } else if(dow===0){dayType='hoff';} // 일요일 기본 휴무
-  else if(dow===6){dayType='saturday';rotIds=rotWorkers(ds,2);} // 토요일 기본 로테이션
+  else if(dow===6){dayType='saturday';rotIds=isManualSat(ds)?[]:rotWorkers(ds,2);} // 토요일 기본 로테이션 (종료일 이후는 직접 입력)
 
   const sched={};const offStaff=[];const dutyWorkers=[];
   const isDutyDay=(dayType==='saturday'||dayType==='hwork');
@@ -855,7 +911,9 @@ function computeDay(date){
       }
     });
   }
-  return{ds,date,dow,dayType,sched,dutyWorkers,offStaff,note:S.notes[ds]||'',h};
+  // 직접 입력 대상 토요일인데 근무자도 사유(휴무)도 없는 경우
+  const unfilled=dow===6&&isManualSat(ds)&&dutyWorkers.length===0&&(!h||(h.type==='근무있음'&&h.useRotation===false&&!(h.workerIds||[]).length));
+  return{ds,date,dow,dayType,sched,dutyWorkers,offStaff,note:S.notes[ds]||'',h,unfilled};
 }
 function getDefaultDutyShift(ds){
   // holidays에 설정된 duty_shift_id가 있으면 우선 사용
@@ -900,6 +958,16 @@ function renderSchedule(){
   const container=document.getElementById('scheduleContainer');
   container.innerHTML='';
   document.getElementById('adminScheduleNote')?.classList.toggle('hidden',!S.isAdmin);
+  const ww=document.getElementById('weekendWarn');
+  if(ww){
+    const miss=[];
+    if(S.isAdmin){
+      const tl=new Date(S.yr,S.mo,0).getDate();
+      for(let d=1;d<=tl;d++){const dt=new Date(S.yr,S.mo-1,d);if(dt.getDay()!==6)continue;const x=computeDay(dt);if(x?.unfilled)miss.push(`${S.mo}/${d}`);}
+    }
+    if(miss.length){ww.innerHTML=`⚠ 주말 근무자 미입력 ${miss.length}건: ${miss.join(', ')} <button class="btn btn-primary btn-xs" style="margin-left:8px;" onclick="openWeekendModal()">입력하기</button>`;ww.classList.remove('hidden');}
+    else ww.classList.add('hidden');
+  }
 
   const shifts=[...S.shifts].sort((a,b)=>a.startTime.localeCompare(b.startTime));
   const today=fmtDate(new Date());
@@ -1002,8 +1070,11 @@ function buildCalCell(ds,date,dow,dd,shifts,today){
   } else if(dd?.h?.type==='휴무'){
     const lb=document.createElement('span');lb.className='cell-label lbl-off';lb.textContent='휴무';labelWrap.appendChild(lb);
     if(dd.h.note){const lb2=document.createElement('span');lb2.className='cell-label lbl-hwork';lb2.textContent=dd.h.note;labelWrap.appendChild(lb2);}
+  } else if(dd?.unfilled){
+    const lb=document.createElement('span');lb.className=S.isAdmin?'cell-label lbl-warn':'cell-label lbl-off';lb.textContent=S.isAdmin?'⚠ 미입력':'당직 미정';labelWrap.appendChild(lb);
   } else if(dow===6){
     const lb=document.createElement('span');lb.className='cell-label lbl-duty';lb.textContent='토요당직';labelWrap.appendChild(lb);
+    if(dd?.h?.note){const lb2=document.createElement('span');lb2.className='cell-label lbl-hwork';lb2.textContent=dd.h.note;labelWrap.appendChild(lb2);}
   } else if(dd?.h?.type==='근무있음'){
     const lb=document.createElement('span');lb.className='cell-label lbl-duty';lb.textContent='당직';labelWrap.appendChild(lb);
     if(dd.h.note){const lb2=document.createElement('span');lb2.className='cell-label lbl-hwork';lb2.textContent=dd.h.note;labelWrap.appendChild(lb2);}
@@ -1304,12 +1375,14 @@ function renderHolidayTab(){
     if(h)cls+=(h.type==='휴무'?' hoff':' hwork');
     if(raw!==0&&S.isAdmin)cls+=' clickable';
     el.className=cls;
-    el.innerHTML=`<div class="cday-n">${d}</div>${h?`<div class="cday-l">${h.type==='휴무'?'휴무':'근무'}</div>`:raw===0?'<div class="cday-l">일요휴무</div>':raw===6?'<div class="cday-l">토요근무</div>':''}`;
+    el.innerHTML=`<div class="cday-n">${d}</div>${h?`<div class="cday-l">${h.type==='휴무'?'휴무':'근무'}</div>`:raw===0?'<div class="cday-l">일요휴무</div>':raw===6?(isManualSat(ds)?'<div class="cday-l" style="color:#b45309;">미입력</div>':'<div class="cday-l">토요근무</div>'):''}`;
     if(S.isAdmin)el.addEventListener('click',()=>openHolidayModal(ds));
     cal.appendChild(el);
   }
   renderRotation();
   document.getElementById('rotControls').classList.toggle('hidden',!S.isAdmin);
+  document.getElementById('weekendCard')?.classList.toggle('hidden',!S.isAdmin);
+  const wfi=document.getElementById('wkFromInput'); if(wfi) wfi.value=S.weekendManualFrom||'';
 }
 
 function renderRotation(){
@@ -1345,7 +1418,7 @@ function renderRotation(){
   for(let i=0;i<180&&upcoming.length<3;i++){
     cur.setDate(cur.getDate()+1);
     const ds=fmtDate(cur);const dow=cur.getDay();const h=getHoliday(ds);
-    const isRot=(dow===6&&h?.type!=='휴무')||(h?.type==='근무있음'&&h?.useRotation!==false);
+    const isRot=(dow===6&&!h&&!isManualSat(ds))||(h?.type==='근무있음'&&h?.useRotation!==false);
     if(isRot){
       const cnt=h?.workerCount||2;const ids=rotWorkers(ds,cnt);
       const names=ids.map(id=>S.staff.find(s=>s.id===id)?.name||id).join(', ');
@@ -2073,6 +2146,189 @@ async function saveNote(ds,text){
   }catch(e){console.error('비고 저장 오류:',e);}
 }
 
+// ═══════════════════════════════════════════════════════
+//  주말(토요일) 근무 직접 입력
+// ═══════════════════════════════════════════════════════
+function wkFirstSat(ds){const d=parseD(ds);while(d.getDay()!==6)d.setDate(d.getDate()+1);return fmtDate(d);}
+function wkAttr(t){return String(t||'').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');}
+function wkInitial(ds){
+  const h=getHoliday(ds);
+  if(!h) return{workers:[],note:''};
+  if(h.type==='휴무') return{workers:[],note:h.note||''};
+  if(h.useRotation===false) return{workers:[...(h.workerIds||[])],note:h.note||''};
+  const rot=rotWorkers(ds,h.workerCount||2);
+  return{workers:[...new Set([...rot,...(h.workerIds||[])])],note:h.note||''};
+}
+function wkStaffOptions(ds,selId){
+  const list=[...activeStaffOn(ds)].sort((a,b)=>(a.type===b.type?0:(a.type==='조교'?-1:1))||a.name.localeCompare(b.name,'ko'));
+  let o='<option value="">-</option>'+list.map(s=>`<option value="${s.id}"${s.id===selId?' selected':''}>${s.name} (${s.type})</option>`).join('');
+  if(selId&&!list.some(s=>s.id===selId)){
+    const st=S.staff.find(x=>x.id===selId);
+    if(st) o+=`<option value="${st.id}" selected>${st.name} (${st.type}·재직기간 외)</option>`;
+  }
+  return o;
+}
+function wkSelectHtml(ds,selId){
+  return `<select class="fs wk-sel" style="min-width:112px;max-width:140px;font-size:12px;padding:4px 6px;" onchange="wkRowStatus(this)">${wkStaffOptions(ds,selId)}</select>`;
+}
+function wkReadRow(row){
+  const vals=[...row.querySelectorAll('.wk-sel')].map(x=>x.value).filter(Boolean);
+  const workers=[...new Set(vals)];
+  return{workers,dup:workers.length!==vals.length,note:(row.querySelector('.wk-note')?.value||'').trim()};
+}
+function wkKey(x){return JSON.stringify([[...x.workers].sort(),x.note||'']);}
+function wkRowStatus(el){
+  const row=el.closest('.wk-row');if(!row)return;
+  const c=wkReadRow(row);
+  const st=row.querySelector('.wk-status');
+  if(c.dup){st.innerHTML='<span style="color:#c62828;">중복 선택</span>';}
+  else if(c.workers.length){st.innerHTML='<span style="color:#2e7d32;">✅ 입력됨</span>';}
+  else if(c.note){st.innerHTML='<span style="color:#555;">🛌 사유 입력</span>';}
+  else{st.innerHTML='<span style="color:#b45309;">⚠ 미입력</span>';}
+}
+function wkAddSlot(btn){
+  const row=btn.closest('.wk-row');
+  const holder=row.querySelector('.wk-slots');
+  holder.insertAdjacentHTML('beforeend',wkSelectHtml(row.dataset.date,''));
+}
+function wkIsDirty(){
+  return [...document.querySelectorAll('#wkRows .wk-row')].some(r=>{
+    const init=S._wkInit?.[r.dataset.date];return init&&wkKey(wkReadRow(r))!==wkKey(init);
+  });
+}
+function wkBuild(from,to){
+  const box=document.getElementById('wkRows');
+  const days=[];let cur=wkFirstSat(from);
+  while(cur<=to&&days.length<27){days.push(cur);cur=shiftDate(cur,7);}
+  S._wkInit={};
+  if(!days.length){box.innerHTML='<div style="font-size:12px;color:var(--text3);">해당 기간에 토요일이 없어요.</div>';return;}
+  box.innerHTML=days.map(ds=>{
+    const init=wkInitial(ds);S._wkInit[ds]={workers:[...init.workers],note:init.note};
+    const n=Math.max(2,init.workers.length);
+    let slots='';for(let i=0;i<n;i++) slots+=wkSelectHtml(ds,init.workers[i]||'');
+    const mm=+ds.slice(5,7),dd=+ds.slice(8,10);
+    return `<div class="wk-row" data-date="${ds}">
+      <div class="wk-date">${mm}/${dd} (토)</div>
+      <div class="wk-slots" style="display:flex;gap:4px;flex-wrap:wrap;">${slots}</div>
+      <button type="button" class="btn btn-ghost btn-xs" onclick="wkAddSlot(this)" title="근무자 칸 추가">＋</button>
+      <input type="text" class="fi wk-note" style="flex:1;min-width:130px;font-size:12px;padding:4px 7px;" placeholder="사유/비고 (예: 설날 연휴)" value="${wkAttr(init.note)}" oninput="wkRowStatus(this)">
+      <div class="wk-status"></div>
+    </div>`;
+  }).join('');
+  box.querySelectorAll('.wk-row').forEach(r=>wkRowStatus(r.querySelector('.wk-note')));
+}
+function openWeekendModal(){
+  if(!S.isAdmin)return;
+  const today=fmtDate(new Date());
+  const minD=S.weekendManualFrom||today;
+  const start=wkFirstSat(minD>today?minD:today);
+  document.getElementById('wkFrom').value=start;
+  document.getElementById('wkTo').value=shiftDate(start,83);
+  document.getElementById('wkPasteMsg').textContent='';
+  wkBuild(start,shiftDate(start,83));
+  openModal('weekendModal');
+}
+function wkReload(){
+  if(wkIsDirty()&&!confirm('저장하지 않은 변경이 있어요. 조회하면 사라집니다. 계속할까요?')) return;
+  const today=fmtDate(new Date());
+  const minD=S.weekendManualFrom||today;
+  let from=v('wkFrom'),to=v('wkTo');
+  if(!from||!to){toast('시작일과 종료일을 입력하세요','err');return;}
+  if(from<minD){from=minD;document.getElementById('wkFrom').value=from;toast(`자동배치 종료일(${minD}) 이전은 이 화면에서 입력할 수 없어요`,'err');}
+  if(to<from){toast('종료일이 시작일보다 빨라요','err');return;}
+  if(to>shiftDate(from,180)){to=shiftDate(from,180);document.getElementById('wkTo').value=to;toast('한 번에 최대 26주까지 조회해요');}
+  wkBuild(from,to);
+}
+function closeWeekendModal(){
+  if(wkIsDirty()&&!confirm('저장하지 않은 변경이 있어요. 닫을까요?')) return;
+  closeModal('weekendModal');
+}
+function wkApplyPaste(){
+  const txt=v('wkPaste');
+  const msg=document.getElementById('wkPasteMsg');
+  if(!txt.trim()){msg.style.color='var(--danger)';msg.textContent='붙여넣을 내용이 없어요.';return;}
+  const rows={};document.querySelectorAll('#wkRows .wk-row').forEach(r=>{rows[`${+r.dataset.date.slice(5,7)}/${+r.dataset.date.slice(8,10)}`]=r;});
+  let applied=0;const noDate=[],unknown=[],inactive=[];
+  txt.split(/\r?\n/).forEach(line=>{
+    line=line.replace(/\*/g,'');
+    const m=line.match(/(\d{1,2})\s*[\/.\-월]\s*(\d{1,2})\s*일?/);
+    if(!m) return;
+    const key=`${+m[1]}/${+m[2]}`;
+    const row=rows[key];
+    if(!row){noDate.push(key);return;}
+    const ds=row.dataset.date;
+    const rest=line.slice(m.index+m[0].length);
+    const tokens=rest.split(/[,，、\/\s|·:]+/).map(t=>t.trim()).filter(t=>t&&!/^[\(\)\[\]토일월화수목금\-]*$/.test(t));
+    const ids=[];
+    tokens.forEach(t=>{
+      const st=S.staff.find(x=>x.name===t)||S.staff.find(x=>x.shortName===t);
+      if(!st){unknown.push(`${key} ${t}`);return;}
+      if(!activeStaffOn(ds).some(x=>x.id===st.id)){inactive.push(`${key} ${t}`);return;}
+      if(!ids.includes(st.id)) ids.push(st.id);
+    });
+    const holder=row.querySelector('.wk-slots');
+    holder.innerHTML='';
+    const n=Math.max(2,ids.length);
+    for(let i=0;i<n;i++) holder.insertAdjacentHTML('beforeend',wkSelectHtml(ds,ids[i]||''));
+    wkRowStatus(row.querySelector('.wk-note'));
+    applied++;
+  });
+  let out=`${applied}건을 채웠어요.`;
+  if(noDate.length) out+=` 조회 범위에 없는 날짜: ${noDate.join(', ')}.`;
+  if(unknown.length) out+=` 등록되지 않은 이름: ${unknown.join(', ')}.`;
+  if(inactive.length) out+=` 해당 날짜에 재직 중이 아니라 제외됨: ${inactive.join(', ')} (입사일/퇴사일 확인).`;
+  msg.style.color=(unknown.length||inactive.length||noDate.length)?'var(--danger)':'#2e7d32';
+  msg.textContent=out;
+}
+async function saveWeekend(){
+  if(!S.isAdmin)return;
+  const {data:{session}}=await sb.auth.getSession();
+  if(!session){toast('로그인이 필요합니다','err');return;}
+  const dels=[],ins=[];
+  for(const row of document.querySelectorAll('#wkRows .wk-row')){
+    const ds=row.dataset.date;const cur=wkReadRow(row);
+    if(cur.dup){toast(`${ds}: 같은 근무자가 중복 선택됐어요`,'err');return;}
+    const init=S._wkInit?.[ds];
+    if(init&&wkKey(cur)===wkKey(init)) continue;
+    dels.push(ds);
+    const old=getHoliday(ds);
+    if(cur.workers.length){
+      ins.push({date:ds,type:'근무있음',use_rotation:false,worker_count:cur.workers.length,worker_ids:cur.workers,note:cur.note,duty_shift_id:old?.dutyShiftId||null});
+    } else if(cur.note){
+      ins.push({date:ds,type:'휴무',use_rotation:false,worker_count:2,worker_ids:[],note:cur.note,duty_shift_id:null});
+    }
+  }
+  if(!dels.length){toast('변경된 내용이 없어요');return;}
+  try{
+    const d=await sb.from('holidays').delete().in('date',dels);
+    if(d.error) throw new Error(d.error.message);
+    if(ins.length){
+      const r=await sb.from('holidays').insert(ins);
+      if(r.error) throw new Error(r.error.message+' (code:'+r.error.code+')');
+    }
+    await reload();renderHolidayTab();renderSchedule();
+    S._wkInit={};closeModal('weekendModal');
+    toast(`저장됨 ✓ (${dels.length}건)`);
+  }catch(e){console.error('[saveWeekend] 오류:',e);toast('저장 오류: '+e.message,'err');}
+}
+async function saveWeekendFrom(){
+  if(!S.isAdmin)return;
+  const val=v('wkFromInput');
+  const old=S.weekendManualFrom;
+  if(!val&&!confirm('종료일을 비우면 모든 토요일이 다시 자동배치로 돌아갑니다. 계속할까요?')) return;
+  if(val&&old&&val<old&&!confirm(`${val}~${old} 사이 토요일은 자동배치가 꺼져 근무자가 비어 보일 수 있어요. 계속할까요?`)) return;
+  const {data:{session}}=await sb.auth.getSession();
+  if(!session){toast('로그인이 필요합니다','err');return;}
+  try{
+    const d=await sb.from('settings').delete().eq('key','weekendManual');
+    if(d.error) throw new Error(d.error.message);
+    const r=await sb.from('settings').insert({key:'weekendManual',value:{from:val}});
+    if(r.error) throw new Error(r.error.message);
+    await reload();renderHolidayTab();renderSchedule();
+    toast('저장됨 ✓');
+  }catch(e){console.error('[saveWeekendFrom] 오류:',e);toast('저장 오류: '+e.message,'err');}
+}
+
 async function saveHoliday(){
   const ds=S._holidayDate;if(!ds)return;
   const type=v('hType');
@@ -2283,6 +2539,8 @@ async function reload(){
   if(!S.rotation.rotFromDates) S.rotation.rotFromDates={};
   const vmRow=(r9.data||[]).find(s=>s.key==='visibleMonths');
   S.visibleMonths=vmRow?.value||[];
+  const wmRow=(r9.data||[]).find(s=>s.key==='weekendManual');
+  S.weekendManualFrom=wmRow?(wmRow.value?.from||''):'2027-01-01';
   const emailRow=(r9.data||[]).find(s=>s.key==='adminEmail');
   if(emailRow?.value) S._adminEmail=emailRow.value;
 }
