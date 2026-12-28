@@ -987,7 +987,7 @@ body{font-family:'Noto Sans KR','Malgun Gothic',sans-serif;background:var(--bg);
         <input type="file" id="importFileInput" accept=".json" style="display:none" onchange="importData(event)">
       </div>
       <div style="margin-top:10px;border-top:1px dashed #ddd;padding-top:8px;">
-        <div style="font-size:12px;font-weight:700;margin-bottom:4px;">🛟 자동 백업 <button class="btn btn-sm btn-ghost" onclick="backupNow()">지금 백업</button> <button class="btn btn-sm btn-ghost" onclick="renderBackupList()">🔄</button></div>
+        <div style="font-size:12px;font-weight:700;margin-bottom:4px;">🛟 자동 백업 <button class="btn btn-sm btn-ghost" onclick="backupNow()">지금 백업</button> <button class="btn btn-sm btn-ghost" onclick="renderBackupList()">🔄</button> <button class="btn btn-sm btn-gold" onclick="findOrphanWithdrawn()">🔍 퇴소 불일치 복구</button></div>
         <div id="backupList" style="font-size:11px;line-height:1.7;"></div>
         <div style="font-size:10px;color:var(--muted);margin-top:4px;">문제가 생기면 📥 받기로 받은 JSON을 위의 "📥 가져오기"로 복원할 수 있어요.</div>
       </div>
@@ -3460,6 +3460,47 @@ function findBadWithdrawn(){
       save();closeModal();refreshAll();
       toast(`✅ ${bad.length}건 복원 완료 — 스냅샷을 다시 저장해주세요`);
     }},{label:'취소',cls:'btn-ghost',fn:closeModal}]
+  );
+}
+
+// ── 퇴소 상태 불일치 복구: 납부내역은 '퇴소'인데 환불 기록이 없는 학생 찾기 → 선택 복원 ──
+function _orphanCandidates(){
+  const refY={};  // 수험번호 → 환불 기록이 있는 학년도 집합
+  (S.refunds||[]).forEach(r=>{(r.removedTerms||[]).forEach(tm=>{const k=String(r.수험번호);(refY[k]=refY[k]||new Set()).add(termYear(tm));});});
+  const activeKey=new Set(S.pays.filter(p=>p.status==='active').map(p=>String(p.수험번호)+'|'+p.내역));
+  const map={};
+  S.pays.forEach(p=>{
+    if(p.status!=='퇴소'||!p.내역||(p.환불금액||0)>0)return;
+    const Y=termYear(p.내역),suh=String(p.수험번호);
+    if(refY[suh]&&refY[suh].has(Y))return;           // 환불 기록 있음 = 정상 퇴소
+    if(activeKey.has(suh+'|'+p.내역))return;          // 같은 내역으로 다시 등록된 학생은 제외
+    const k=suh+'|'+Y;
+    (map[k]=map[k]||{suh,Y,이름:p.이름,recs:[]}).recs.push(p);
+  });
+  return Object.values(map);
+}
+function _fmtMs(ms){if(!ms)return '-';const d=new Date(ms+9*3600*1000);return d.toISOString().slice(0,10);}
+function findOrphanWithdrawn(){
+  const list=_orphanCandidates();
+  if(!list.length){toast('환불 기록 없이 퇴소로 남은 학생이 없습니다');return;}
+  const recentMs=Date.now()-30*86400000;
+  list.forEach(s=>{s.last=Math.max(...s.recs.map(r=>r.withdrawnAt||0));});
+  list.sort((a,b)=>b.last-a.last);
+  const rows=list.map((s,i)=>`<tr><td style="padding:3px 6px;"><input type="checkbox" class="orph-chk" value="${i}" ${s.last>=recentMs?'checked':''}></td><td style="padding:3px 6px;">${h(s.이름)}</td><td style="padding:3px 6px;">${h(s.suh)}</td><td style="padding:3px 6px;font-size:11px;">${s.recs.map(r=>h(termText(r.내역))).join(', ')}</td><td style="padding:3px 6px;font-size:11px;">${_fmtMs(s.last)}</td></tr>`).join('');
+  openModal('🔍 퇴소 상태 불일치 복구',
+    `<div style="font-size:12px;line-height:1.7;margin-bottom:8px;">납부내역은 <strong>퇴소</strong>로 되어 있는데 <strong>환불 기록이 없는</strong> 학생 <strong>${list.length}명</strong>입니다.<br>
+     최근 30일 안에 퇴소로 바뀐 학생만 미리 체크했어요. 복원할 학생만 체크된 상태로 두세요.</div>
+     <div style="max-height:260px;overflow-y:auto;"><table style="width:100%;font-size:12px;border-collapse:collapse;"><thead><tr style="background:#eee;"><th></th><th style="padding:3px 6px;">성명</th><th style="padding:3px 6px;">수험번호</th><th style="padding:3px 6px;">내역</th><th style="padding:3px 6px;">퇴소 변경일</th></tr></thead><tbody>${rows}</tbody></table></div>
+     <div style="margin-top:8px;font-size:11px;color:var(--danger);">복원하면 해당 내역이 활성으로 돌아옵니다. 이미 저장된 날짜의 현황(스냅샷)은 바뀌지 않아요. 복원 직전에 자동으로 백업합니다.</div>`,
+    [{label:'✅ 체크한 학생 복원',cls:'btn-g',fn:()=>{
+      const sel=[...document.querySelectorAll('.orph-chk:checked')].map(el=>list[+el.value]);
+      if(!sel.length){toast('복원할 학생을 체크해주세요');return;}
+      try{backupNow();}catch(e){}
+      let n=0;
+      sel.forEach(s=>s.recs.forEach(r=>{r.status='active';delete r.withdrawnAt;n++;}));
+      save();closeModal();refreshAll();
+      toast(`✅ ${sel.length}명(${n}건) 복원 완료 — 대시보드 숫자를 확인해주세요`);
+    }},{label:'닫기',cls:'btn-ghost',fn:closeModal}]
   );
 }
 function resetAll(){if(!confirm('모든 데이터를 초기화하시겠습니까?'))return;if(!confirm('정말로 초기화하시겠습니까?'))return;S=mkState();window._skipShrinkGuard=true;save();refreshAll();toast('초기화 완료');}
